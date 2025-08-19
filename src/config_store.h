@@ -1,7 +1,6 @@
 #pragma once
 #include <string>
 #include <fstream>
-#include <sstream>
 #include <filesystem>
 #include <cctype>
 #include <cstdlib>
@@ -27,6 +26,16 @@ struct Settings {
     double  recenter_strike_step      = 5.0;    // SPXW strike step (pts)
     double  recenter_drift_pts        = 2.5;    // half-step recommended
     int     recenter_warmup_timeout_ms= 1500;   // ms
+
+    // Background account refresher
+    bool    acct_refresh_enabled      = true;   // enable background refresh thread
+    int     acct_refresh_interval_ms  = 2000;   // polling interval in ms
+
+    // Logging (CSV)
+    std::string log_dir               = "";    // empty => use default logs dir next to config
+    bool        log_rotate_daily      = true;   // rotate by date (YYYYMMDD)
+    uint64_t    log_max_bytes         = 64ull*1024*1024; // size cap for a single file
+    int         log_max_files         = 7;      // retain last N files
 };
 
 class ConfigStore {
@@ -84,10 +93,24 @@ public:
                 try { s.recenter_drift_pts = std::stod(val); } catch(...) {}
             } else if (key == "recenter_warmup_timeout_ms") {
                 try { s.recenter_warmup_timeout_ms = std::stoi(val); } catch(...) {}
+            } else if (key == "acct_refresh_enabled") {
+                lowercase(val);
+                s.acct_refresh_enabled = (val=="1" || val=="true" || val=="on" || val=="yes");
+            } else if (key == "acct_refresh_interval_ms") {
+                try { s.acct_refresh_interval_ms = std::stoi(val); } catch(...) {}
+            } else if (key == "log_dir") {
+                s.log_dir = val;
+            } else if (key == "log_rotate_daily") {
+                lowercase(val);
+                s.log_rotate_daily = (val=="1" || val=="true" || val=="on" || val=="yes");
+            } else if (key == "log_max_bytes") {
+                try { s.log_max_bytes = static_cast<uint64_t>(std::stoull(val)); } catch(...) {}
+            } else if (key == "log_max_files") {
+                try { s.log_max_files = std::stoi(val); } catch(...) {}
             }
         }
 
-        // Basic sanitation (keep consistent with UI clamps)
+        // Sanitation (match UI clamps)
         s.risk_pct                  = clamp(s.risk_pct, 1.0, 100.0);
         s.max_spread                = std::max(0.05, s.max_spread);
         s.stale_ms                  = std::max(300, s.stale_ms);
@@ -98,13 +121,19 @@ public:
         s.recenter_drift_pts        = std::max(0.5, s.recenter_drift_pts);
         s.recenter_warmup_timeout_ms= std::max(300, s.recenter_warmup_timeout_ms);
 
+        s.acct_refresh_interval_ms  = std::max(200, s.acct_refresh_interval_ms);
+        s.log_max_files             = std::max(1, s.log_max_files);
+        // 1MB .. 1GB bounds for safety
+        if (s.log_max_bytes < 1ull*1024*1024) s.log_max_bytes = 1ull*1024*1024;
+        if (s.log_max_bytes > 1024ull*1024*1024) s.log_max_bytes = 1024ull*1024*1024;
+
         return s;
     }
 
     static void save(const Settings& s) {
         auto p = default_path();
         std::error_code ec;
-        std::filesystem::create_directories(p.parent_path(), ec); // best‑effort
+        std::filesystem::create_directories(p.parent_path(), ec);
         std::ofstream out(p, std::ios::trunc);
         if (!out) return;
 
@@ -123,6 +152,14 @@ public:
         out << "recenter_strike_step="         << s.recenter_strike_step << "\n";
         out << "recenter_drift_pts="           << s.recenter_drift_pts << "\n";
         out << "recenter_warmup_timeout_ms="   << s.recenter_warmup_timeout_ms << "\n";
+
+        out << "acct_refresh_enabled="          << (s.acct_refresh_enabled ? "1" : "0") << "\n";
+        out << "acct_refresh_interval_ms="      << s.acct_refresh_interval_ms << "\n";
+
+        out << "log_dir="                      << s.log_dir << "\n";
+        out << "log_rotate_daily="             << (s.log_rotate_daily ? "1" : "0") << "\n";
+        out << "log_max_bytes="                << s.log_max_bytes << "\n";
+        out << "log_max_files="                << s.log_max_files << "\n";
     }
 
 private:
